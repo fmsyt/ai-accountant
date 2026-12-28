@@ -1,7 +1,7 @@
 from datetime import date
 from pathlib import Path
 
-from ai_accountant.models import ReceiptFields
+from ai_accountant.models import DocumentKind, ReceiptFields
 from ai_accountant.naming import (
     base_stem,
     destination_for,
@@ -53,3 +53,13 @@ def test_unique_path_in_adds_suffix(tmp_path: Path):
 def test_base_stem_has_no_amount():
     fields = ReceiptFields(date=date(2026, 1, 2), store="店", amount=9999)
     assert base_stem(fields) == "20260102_領収書_店"
+
+
+def test_base_stem_uses_document_kind_label():
+    fields = ReceiptFields(
+        date=date(2026, 1, 2),
+        store="テストカード",
+        amount=9999,
+        kind=DocumentKind.CREDIT_CARD_STATEMENT,
+    )
+    assert base_stem(fields) == "20260102_クレジットカード明細_テストカード"

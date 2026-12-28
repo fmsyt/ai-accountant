@@ -53,7 +53,7 @@ def year_dir(dest_dir: Path, fields: ReceiptFields) -> Path:
 
 def base_stem(fields: ReceiptFields) -> str:
     store = sanitize_store_name(fields.store)
-    return f"{fields.date:%Y%m%d}_領収書_{store}"
+    return f"{fields.date:%Y%m%d}_{fields.kind.label}_{store}"
 
 
 def destination_for(

@@ -45,15 +45,16 @@ flowchart TD
     H3 --> R
     H4 --> R
     I -->|"いいえ（空・暗号化・破損）"| R["要確認行き"]
-    I -->|"はい"| J["strata（OpenAI 互換 API）に依頼<br/>日付・店名・金額を JSON で抽出"]
+    I -->|"はい"| J["strata（OpenAI 互換 API）に依頼<br/>種類・日付・店名・金額を JSON で抽出"]
     J --> K{"strata の応答は?"}
     K -->|"到達不能（eGPU 電源 OFF 等）"| K1["失敗回数を +1"]
     K1 --> K2{"RECEIPT_MAX_ATTEMPTS 回に達した?"}
     K2 -->|"いいえ"| K3["保留: 次回に回す"]
     K2 -->|"はい"| R
     K -->|"JSON 不正・項目欠け"| R
-    K -->|"成功"| K4["抽出項目を検証<br/>dry-run なら md5 キャッシュへ保存"]
-    K4 --> L["配置先を決定<br/>配置先/YYYY/YYYYMMDD_領収書_店名_index.ext<br/>店名は正規化・危険文字除去してから使用"]
+    K -->|"kind が other"| R
+    K -->|"成功（receipt / credit_card_statement）"| K4["抽出項目を検証<br/>dry-run なら md5 キャッシュへ保存"]
+    K4 --> L["配置先を決定<br/>配置先/YYYY/YYYYMMDD_種類_店名_index.ext<br/>店名は正規化・危険文字除去してから使用"]
     L --> M{"dry-run?"}
     M -->|"はい"| M1["表示のみ: 配置予定"]
     M -->|"いいえ（--apply）"| M2["ファイルを移動<br/>台帳に追記<br/>移動ログに記録<br/>失敗回数をクリア<br/>利用したキャッシュを削除"]
@@ -69,10 +70,13 @@ flowchart TD
    - `text/plain`, `text/html`: そのままテキスト化
    - `image/*`: 将来 OCR 対応の枠のみ。現状は要確認へ
    - その他: 要確認へ
-4. strata（OpenAI 互換 API）に日付・店名・金額だけを JSON で抽出させる
+4. strata（OpenAI 互換 API）に書類の種類（`kind`）・日付・店名・金額だけを JSON で抽出させる
    - 到達不能（eGPU 電源OFF等）: 次回に回す。失敗回数を数え、`RECEIPT_MAX_ATTEMPTS` 回で要確認へ
    - JSON 不正・項目欠け: 要確認へ
-5. 配置先を決める（`配置先/YYYY/YYYYMMDD_領収書_店名_index.ext`、金額は入れない）
+   - `kind` は `receipt`（領収書・レシート）、`credit_card_statement`（クレジットカード明細）、`other`（その他）
+   - `other` は要確認へ
+5. 配置先を決める（`配置先/YYYY/YYYYMMDD_種類_店名_index.ext`、金額は入れない）
+   - 種類の固定値は `領収書` / `クレジットカード明細`
    - 店名は NFKC 正規化・危険文字除去・長さ制限してから使う。LLM 出力をそのままパスにしない
 6. dry-run なら配置予定を表示し、成功した抽出項目を状態ディレクトリにキャッシュ。`--apply` は同じ md5 のキャッシュを再利用し、移動 → 台帳追記 → 移動ログ追記
    - 配置パス自体はキャッシュせず、apply 時点で連番を再計算する（dry-run 後に配置先が変わっても衝突しないようにする）

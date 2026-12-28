@@ -9,15 +9,21 @@ from datetime import date
 from typing import Any, Protocol
 
 from ai_accountant.llm.client import ChatClient
-from ai_accountant.models import ReceiptFields
+from ai_accountant.models import DocumentKind, ReceiptFields
 
 SYSTEM_PROMPT = """\
-あなたは領収書・レシートから情報を抽出するアシスタントです。
-入力テキストに書かれている内容だけを根拠に、次の3項目を JSON オブジェクトで返してください。
-キーは date, store, amount の3つだけにしてください。
+あなたは領収書・レシート・クレジットカード明細から情報を抽出するアシスタントです。
+入力テキストに書かれている内容だけを根拠に、次の4項目を JSON オブジェクトで返してください。
+キーは kind, date, store, amount の4つだけにしてください。
+- kind: 書類の種類。receipt（領収書・レシート）、credit_card_statement（クレジットカード明細）、
+  other（それ以外）のいずれか
 - date: 領収日付を YYYY-MM-DD 形式で
+  - credit_card_statement の場合は明細の締め日または発行日
 - store: 店名（文字列）
+  - credit_card_statement の場合はカード会社名
 - amount: 合計金額（円、整数。記号やカンマは付けない）
+  - credit_card_statement の場合は合計請求金額
+- other の場合は date, store, amount を null にしてよい
 判断できない項目は null にしてください。説明文は付けず JSON だけを出力してください。
 """
 
@@ -34,6 +40,10 @@ class FieldExtractionError(ValueError):
     """LLM 応答を領収書項目として解釈できなかったとき（要確認行き）。"""
 
 
+class NonTargetDocument(ValueError):
+    """領収書・クレジットカード明細以外の書類と判定されたとき（要確認行き）。"""
+
+
 class ReceiptFieldExtractor(Protocol):
     def extract(self, text: str) -> ReceiptFields: ...
 
@@ -41,6 +51,34 @@ class ReceiptFieldExtractor(Protocol):
 def build_user_prompt(text: str) -> str:
     clipped = text[:MAX_TEXT_LENGTH]
     return f"次のテキストから領収書の項目を抽出してください。\n\n---\n{clipped}\n---"
+
+
+_KIND_ALIASES = {
+    "receipt": DocumentKind.RECEIPT,
+    "領収書": DocumentKind.RECEIPT,
+    "レシート": DocumentKind.RECEIPT,
+    "credit_card_statement": DocumentKind.CREDIT_CARD_STATEMENT,
+    "creditcardstatement": DocumentKind.CREDIT_CARD_STATEMENT,
+    "credit_card": DocumentKind.CREDIT_CARD_STATEMENT,
+    "card_statement": DocumentKind.CREDIT_CARD_STATEMENT,
+    "クレジットカード明細": DocumentKind.CREDIT_CARD_STATEMENT,
+    "クレジットカード明細書": DocumentKind.CREDIT_CARD_STATEMENT,
+    "カード明細": DocumentKind.CREDIT_CARD_STATEMENT,
+    "other": DocumentKind.OTHER,
+    "その他": DocumentKind.OTHER,
+    "対象外": DocumentKind.OTHER,
+}
+
+
+def parse_kind(value: Any) -> DocumentKind:
+    if not isinstance(value, str):
+        raise FieldExtractionError("書類の種類が文字列ではありません")
+    normalized = re.sub(r"[\s\-]+", "_", value.strip().lower()).strip("_")
+    aliases = normalized.replace("_", "")
+    kind = _KIND_ALIASES.get(normalized) or _KIND_ALIASES.get(aliases)
+    if kind is None:
+        raise FieldExtractionError(f"書類の種類を解釈できません: {value!r}")
+    return kind
 
 
 def parse_date(value: Any) -> date:
@@ -102,10 +140,14 @@ def parse_fields_json(content: str) -> ReceiptFields:
         raise FieldExtractionError(f"LLM の応答を JSON として解釈できません: {exc}") from exc
     if not isinstance(data, dict):
         raise FieldExtractionError("LLM の応答が JSON オブジェクトではありません")
+    kind = parse_kind(data.get("kind"))
+    if kind is DocumentKind.OTHER:
+        raise NonTargetDocument("領収書・クレジットカード明細以外の書類です")
     return ReceiptFields(
         date=parse_date(data.get("date")),
         store=parse_store(data.get("store")),
         amount=parse_amount(data.get("amount")),
+        kind=kind,
     )
 
 

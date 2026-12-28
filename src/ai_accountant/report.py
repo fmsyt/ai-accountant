@@ -28,7 +28,8 @@ def _format_report(report: FileReport) -> list[str]:
     if report.fields is not None:
         fields = report.fields
         lines.append(
-            f"  抽出: {fields.date.isoformat()} / {fields.store} / {fields.amount:,}円"
+            f"  抽出: {fields.kind.label} / {fields.date.isoformat()} / "
+            f"{fields.store} / {fields.amount:,}円"
         )
         if report.used_cached_fields:
             lines.append("  抽出結果: md5 キャッシュを再利用")

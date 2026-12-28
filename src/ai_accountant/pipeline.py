@@ -23,7 +23,12 @@ from ai_accountant.failure_store import FailureStore
 from ai_accountant.hashing import md5_file
 from ai_accountant.journal import Journal
 from ai_accountant.ledger import Ledger, make_entry
-from ai_accountant.llm import FieldExtractionError, LlmUnavailable, ReceiptFieldExtractor
+from ai_accountant.llm import (
+    FieldExtractionError,
+    LlmUnavailable,
+    NonTargetDocument,
+    ReceiptFieldExtractor,
+)
 from ai_accountant.mime import detect_mime
 from ai_accountant.models import (
     ExtractedText,
@@ -122,6 +127,9 @@ class ReceiptPipeline:
             self._emit(path, "strata に項目抽出を依頼中...")
             try:
                 fields = self.field_extractor.extract(extracted.text or "")
+            except NonTargetDocument as exc:
+                self._emit(path, str(exc))
+                return self._handle_review(path, md5=md5, mime=mime, reason=str(exc))
             except FieldExtractionError as exc:
                 self._emit(path, f"項目を抽出できません: {exc}")
                 return self._handle_review(path, md5=md5, mime=mime, reason=f"項目を抽出できません: {exc}")
@@ -131,7 +139,8 @@ class ReceiptPipeline:
 
             self._emit(
                 path,
-                f"項目抽出完了: {fields.date.isoformat()} / {fields.store} / {fields.amount:,}円",
+                f"項目抽出完了: {fields.kind.label} / {fields.date.isoformat()} / "
+                f"{fields.store} / {fields.amount:,}円",
             )
             if self.config.dry_run:
                 self.field_cache.put(md5, fields)

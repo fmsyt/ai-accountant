@@ -9,8 +9,8 @@ from ai_accountant.field_cache import FieldCache
 from ai_accountant.failure_store import FailureStore
 from ai_accountant.journal import Journal
 from ai_accountant.ledger import Ledger
-from ai_accountant.llm import FieldExtractionError, LlmUnavailable
-from ai_accountant.models import ReceiptFields, ReportStatus
+from ai_accountant.llm import FieldExtractionError, LlmUnavailable, NonTargetDocument
+from ai_accountant.models import DocumentKind, ReceiptFields, ReportStatus
 from ai_accountant.pipeline import ReceiptPipeline
 from ai_accountant.planner import PlacementPlanner
 
@@ -93,6 +93,7 @@ def test_dry_run_caches_fields_without_moving_or_writing_operational_state(tmp_p
     cached_files = list(cache_dir.iterdir())
     assert [p.name for p in cached_files] == ["eb1a2132bc5384a44c89e02f2c7bb270.json"]
     assert json.loads(cached_files[0].read_text(encoding="utf-8")) == {
+        "kind": "receipt",
         "date": "2026-12-28",
         "store": "テスト商店",
         "amount": 1200,
@@ -205,6 +206,29 @@ def test_invalid_fields_go_to_review(tmp_path: Path):
     extractor = FakeFieldExtractor(error=FieldExtractionError("日付なし"))
     reports = _pipeline(config, extractor).process_inbox()
     assert reports[0].status == ReportStatus.NEEDS_REVIEW
+
+
+def test_credit_card_statement_is_placed_with_kind_label(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True)
+    _put_file(config.inbox_dir, "statement.txt", b"credit card statement")
+    fields = ReceiptFields(
+        date=date(2026, 12, 28),
+        store="テストカード",
+        amount=50000,
+        kind=DocumentKind.CREDIT_CARD_STATEMENT,
+    )
+    reports = _pipeline(config, FakeFieldExtractor(result=fields)).process_inbox()
+    assert reports[0].status == ReportStatus.PLANNED
+    assert reports[0].destination.name == "20261228_クレジットカード明細_テストカード_1.txt"
+
+
+def test_non_target_document_goes_to_review(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False)
+    _put_file(config.inbox_dir, "other.txt", b"just a memo")
+    extractor = FakeFieldExtractor(error=NonTargetDocument("領収書・クレジットカード明細以外の書類です"))
+    reports = _pipeline(config, extractor).process_inbox()
+    assert reports[0].status == ReportStatus.MOVED_TO_REVIEW
+    assert (config.review_dir / "other.txt").exists()
 
 
 def test_llm_unavailable_defers_then_goes_to_review(tmp_path: Path):

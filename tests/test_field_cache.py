@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from ai_accountant.field_cache import FieldCache
-from ai_accountant.models import ReceiptFields
+from ai_accountant.models import DocumentKind, ReceiptFields
 
 MD5 = "d41d8cd98f00b204e9800998ecf8427e"
 FIELDS = ReceiptFields(date=date(2026, 12, 28), store="テスト商店", amount=1200)
@@ -37,6 +37,25 @@ def test_get_returns_none_for_broken_content(tmp_path: Path):
     path = tmp_path / f"{MD5}.json"
     path.write_text('{"date":"bad","store":"","amount":"x"}', encoding="utf-8")
     assert cache.get(MD5) is None
+
+
+def test_get_returns_none_without_kind(tmp_path: Path):
+    cache = FieldCache(tmp_path)
+    path = tmp_path / f"{MD5}.json"
+    path.write_text('{"date":"2026-12-28","store":"店","amount":1200}', encoding="utf-8")
+    assert cache.get(MD5) is None
+
+
+def test_round_trips_document_kind(tmp_path: Path):
+    cache = FieldCache(tmp_path)
+    fields = ReceiptFields(
+        date=date(2026, 12, 28),
+        store="テストカード",
+        amount=50000,
+        kind=DocumentKind.CREDIT_CARD_STATEMENT,
+    )
+    cache.put(MD5, fields)
+    assert cache.get(MD5) == fields
 
 
 def test_rejects_non_md5_names(tmp_path: Path):

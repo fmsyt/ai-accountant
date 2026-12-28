@@ -11,7 +11,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from ai_accountant.models import ReceiptFields
+from ai_accountant.models import DocumentKind, ReceiptFields
 
 _MD5_PATTERN = re.compile(r"[0-9a-f]{32}")
 
@@ -42,9 +42,18 @@ class FieldCache:
         raw_date = entry.get("date")
         store = entry.get("store")
         amount = entry.get("amount")
+        raw_kind = entry.get("kind")
         if not isinstance(raw_date, str) or not isinstance(store, str):
             return None
+        if not isinstance(raw_kind, str):
+            return None  # 種類を記録していない旧形式のキャッシュは無効扱い
         if isinstance(amount, bool) or not isinstance(amount, int):
+            return None
+        try:
+            kind = DocumentKind(raw_kind)
+        except ValueError:
+            return None
+        if kind is DocumentKind.OTHER:
             return None
         try:
             parsed_date = date.fromisoformat(raw_date)
@@ -52,12 +61,13 @@ class FieldCache:
             return None
         if not store.strip() or amount < 0:
             return None
-        return ReceiptFields(date=parsed_date, store=store, amount=amount)
+        return ReceiptFields(date=parsed_date, store=store, amount=amount, kind=kind)
 
     def put(self, md5: str, fields: ReceiptFields) -> None:
         path = self._entry_path(md5)
         self._directory.mkdir(parents=True, exist_ok=True)
         entry = {
+            "kind": fields.kind.value,
             "date": fields.date.isoformat(),
             "store": fields.store,
             "amount": fields.amount,

@@ -8,6 +8,22 @@ from enum import Enum
 from pathlib import Path
 
 
+class DocumentKind(str, Enum):
+    """内容から判定した書類の種類。"""
+
+    RECEIPT = "receipt"
+    CREDIT_CARD_STATEMENT = "credit_card_statement"
+    OTHER = "other"
+
+    @property
+    def label(self) -> str:
+        if self is DocumentKind.RECEIPT:
+            return "領収書"
+        if self is DocumentKind.CREDIT_CARD_STATEMENT:
+            return "クレジットカード明細"
+        return "その他"
+
+
 @dataclass(frozen=True)
 class ReceiptFields:
     """LLM 抽出結果を検証した領収書の3項目。"""
@@ -15,6 +31,7 @@ class ReceiptFields:
     date: date
     store: str
     amount: int
+    kind: DocumentKind = DocumentKind.RECEIPT
 
 
 class ReportStatus(str, Enum):
