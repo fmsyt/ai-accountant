@@ -36,6 +36,7 @@ class FileReport:
     fields: ReceiptFields | None = None
     destination: Path | None = None
     reason: str | None = None
+    used_cached_fields: bool = False
 
 
 @dataclass(frozen=True)

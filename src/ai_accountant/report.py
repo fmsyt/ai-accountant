@@ -30,6 +30,8 @@ def _format_report(report: FileReport) -> list[str]:
         lines.append(
             f"  抽出: {fields.date.isoformat()} / {fields.store} / {fields.amount:,}円"
         )
+        if report.used_cached_fields:
+            lines.append("  抽出結果: md5 キャッシュを再利用")
     if report.destination is not None:
         lines.append(f"  行き先: {report.destination}")
     if report.reason:

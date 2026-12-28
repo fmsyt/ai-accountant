@@ -18,6 +18,7 @@ from typing import Callable
 
 from ai_accountant.config import Config
 from ai_accountant.extractors import TextExtractor, select_extractor
+from ai_accountant.field_cache import FieldCache
 from ai_accountant.failure_store import FailureStore
 from ai_accountant.hashing import md5_file
 from ai_accountant.journal import Journal
@@ -42,6 +43,7 @@ class ReceiptPipeline:
     field_extractor: ReceiptFieldExtractor
     ledger: Ledger
     failures: FailureStore
+    field_cache: FieldCache
     journal: Journal
     planner: PlacementPlanner
     extractor_selector: Callable[[str], TextExtractor] = select_extractor
@@ -86,23 +88,35 @@ class ReceiptPipeline:
             )
 
         mime = detect_mime(path)
-        extracted = self._extract_text(path, mime)
-        if not extracted.ok:
-            return self._handle_review(
-                path,
-                md5=md5,
-                mime=mime,
-                reason=extracted.reason or "テキストを抽出できません",
-            )
+        fields = self.field_cache.get(md5)
+        used_cached_fields = fields is not None
+        if fields is None:
+            extracted = self._extract_text(path, mime)
+            if not extracted.ok:
+                return self._handle_review(
+                    path,
+                    md5=md5,
+                    mime=mime,
+                    reason=extracted.reason or "テキストを抽出できません",
+                )
 
-        try:
-            fields = self.field_extractor.extract(extracted.text or "")
-        except FieldExtractionError as exc:
-            return self._handle_review(path, md5=md5, mime=mime, reason=f"項目を抽出できません: {exc}")
-        except LlmUnavailable as exc:
-            return self._handle_llm_unavailable(path, md5=md5, mime=mime, reason=str(exc))
+            try:
+                fields = self.field_extractor.extract(extracted.text or "")
+            except FieldExtractionError as exc:
+                return self._handle_review(path, md5=md5, mime=mime, reason=f"項目を抽出できません: {exc}")
+            except LlmUnavailable as exc:
+                return self._handle_llm_unavailable(path, md5=md5, mime=mime, reason=str(exc))
 
-        return self._handle_placement(path, md5=md5, mime=mime, fields=fields)
+            if self.config.dry_run:
+                self.field_cache.put(md5, fields)
+
+        return self._handle_placement(
+            path,
+            md5=md5,
+            mime=mime,
+            fields=fields,
+            used_cached_fields=used_cached_fields,
+        )
 
     def _extract_text(self, path: Path, mime: str) -> ExtractedText:
         extractor = self.extractor_selector(mime)
@@ -115,6 +129,7 @@ class ReceiptPipeline:
         md5: str,
         mime: str,
         fields: ReceiptFields,
+        used_cached_fields: bool = False,
     ) -> FileReport:
         extension = extension_for(path, mime)
         destination = self.planner.reserve(fields, extension)
@@ -128,6 +143,7 @@ class ReceiptPipeline:
                 mime=mime,
                 fields=fields,
                 destination=destination,
+                used_cached_fields=used_cached_fields,
             )
 
         self._apply_place(path, destination, md5=md5, fields=fields)
@@ -138,6 +154,7 @@ class ReceiptPipeline:
             mime=mime,
             fields=fields,
             destination=destination,
+            used_cached_fields=used_cached_fields,
         )
 
     def _apply_place(
@@ -161,6 +178,7 @@ class ReceiptPipeline:
         )
         self.journal.record("place", source=source, destination=destination, md5=md5)
         self.failures.clear(md5)
+        self.field_cache.remove(md5)
 
     def _handle_llm_unavailable(
         self,

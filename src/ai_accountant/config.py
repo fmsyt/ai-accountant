@@ -44,6 +44,10 @@ class Config:
         return self.state_dir / "failures.json"
 
     @property
+    def field_cache_path(self) -> Path:
+        return self.state_dir / "field_cache.json"
+
+    @property
     def journal_path(self) -> Path:
         return self.state_dir / "moves.jsonl"
 

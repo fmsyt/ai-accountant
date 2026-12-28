@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from ai_accountant.config import load_config
+from ai_accountant.field_cache import FieldCache
 from ai_accountant.failure_store import FailureStore
 from ai_accountant.journal import Journal
 from ai_accountant.ledger import Ledger
@@ -50,6 +51,7 @@ def _pipeline(config, extractor: FakeFieldExtractor) -> ReceiptPipeline:
         field_extractor=extractor,
         ledger=Ledger(config.ledger_path),
         failures=FailureStore(config.failures_path),
+        field_cache=FieldCache(config.field_cache_path),
         journal=Journal(config.journal_path),
         planner=PlacementPlanner(config.dest_dir),
     )
@@ -65,7 +67,7 @@ def _put_file(directory: Path, name: str, content: bytes) -> Path:
     return path
 
 
-def test_dry_run_does_not_move_or_write(tmp_path: Path):
+def test_dry_run_caches_fields_without_moving_or_writing_operational_state(tmp_path: Path):
     config = _config(tmp_path, dry_run=True)
     source = _put_file(config.inbox_dir, "receipt.txt", b"receipt 1200")
     pipeline = _pipeline(config, FakeFieldExtractor(result=FIELDS))
@@ -78,6 +80,7 @@ def test_dry_run_does_not_move_or_write(tmp_path: Path):
     assert not config.ledger_path.exists()
     assert not config.journal_path.exists()
     assert not config.failures_path.exists()
+    assert config.field_cache_path.exists()
 
 
 def test_apply_moves_and_records_ledger(tmp_path: Path):
@@ -98,6 +101,30 @@ def test_apply_moves_and_records_ledger(tmp_path: Path):
     assert entries[0]["dest_path"] == "2026/20261228_テスト商店_1.txt"
     assert len(entries[0]["md5"]) == 32
     assert config.journal_path.exists()
+
+
+def test_apply_reuses_dry_run_fields_but_replans_destination(tmp_path: Path):
+    dry_config = _config(tmp_path, dry_run=True)
+    source = _put_file(dry_config.inbox_dir, "receipt.txt", b"receipt 1200")
+    dry_extractor = FakeFieldExtractor(result=FIELDS)
+    dry_report = _pipeline(dry_config, dry_extractor).process_inbox()[0]
+    assert dry_report.status == ReportStatus.PLANNED
+
+    # Destination may change between dry-run and apply; only extracted fields are cached.
+    dry_report.destination.parent.mkdir(parents=True)
+    dry_report.destination.write_bytes(b"another file")
+    apply_config = _config(tmp_path, dry_run=False)
+    apply_extractor = FakeFieldExtractor(result=FIELDS)
+
+    report = _pipeline(apply_config, apply_extractor).process_inbox()[0]
+
+    assert report.status == ReportStatus.PLACED
+    assert report.used_cached_fields
+    assert apply_extractor.calls == 0
+    assert report.destination.name == "20261228_テスト商店_2.txt"
+    assert report.destination.exists()
+    assert not source.exists()
+    assert not apply_config.field_cache_path.exists()
 
 
 def test_apply_is_idempotent_for_same_md5(tmp_path: Path):

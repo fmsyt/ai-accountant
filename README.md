@@ -1,7 +1,8 @@
 # ai-accountant
 
 Nextcloud から同期された inbox に置かれた領収書を判定し、配置先へ振り分けるツール。
-既定は **dry-run**（ファイルを移動せず、抽出結果と配置予定だけ表示）。
+既定は **dry-run**（ファイルを移動せず、抽出結果と配置予定を表示）。
+抽出に成功した項目は md5 で状態ディレクトリにキャッシュされ、同じファイルの `--apply` で再利用されます。
 
 ## 使い方
 
@@ -26,7 +27,9 @@ flowchart TD
     E --> F{"md5 は台帳に既出?"}
     F -->|"はい"| F1["スキップ: 処理済み（冪等）"]
     F -->|"いいえ"| G["MIME type を判定<br/>先頭バイト優先"]
-    G --> H["入口を振り分け"]
+    G --> C{"抽出項目の md5 キャッシュあり?"}
+    C -->|"はい"| L
+    C -->|"いいえ"| H["入口を振り分け"]
     H --> H1["application/pdf<br/>テキスト層を抽出"]
     H --> H2["text/plain / text/html<br/>そのままテキスト化"]
     H --> H3["image/*<br/>未対応の枠のみ"]
@@ -43,10 +46,11 @@ flowchart TD
     K2 -->|"いいえ"| K3["保留: 次回に回す"]
     K2 -->|"はい"| R
     K -->|"JSON 不正・項目欠け"| R
-    K -->|"成功"| L["配置先を決定<br/>配置先/YYYY/YYYYMMDD_店名_index.ext<br/>店名は正規化・危険文字除去してから使用"]
+    K -->|"成功"| K4["抽出項目を検証<br/>dry-run なら md5 キャッシュへ保存"]
+    K4 --> L["配置先を決定<br/>配置先/YYYY/YYYYMMDD_店名_index.ext<br/>店名は正規化・危険文字除去してから使用"]
     L --> M{"dry-run?"}
     M -->|"はい"| M1["表示のみ: 配置予定"]
-    M -->|"いいえ（--apply）"| M2["ファイルを移動<br/>台帳に追記<br/>移動ログに記録<br/>失敗回数をクリア"]
+    M -->|"いいえ（--apply）"| M2["ファイルを移動<br/>台帳に追記<br/>移動ログに記録<br/>失敗回数をクリア<br/>利用したキャッシュを削除"]
     R --> O{"dry-run?"}
     O -->|"はい"| O1["表示のみ: 要確認予定"]
     O -->|"いいえ（--apply）"| O2["要確認フォルダへ移動<br/>移動ログに記録<br/>失敗回数をクリア"]
@@ -54,7 +58,7 @@ flowchart TD
 
 1. `RECEIPT_INBOX_DIR` をスキャン（mtime が `RECEIPT_MIN_AGE_SECONDS` 秒以上前のものだけ）
 2. md5 を計算し、台帳（`ledger.jsonl`）に既出ならスキップ（冪等）
-3. MIME type で入口を振り分け（`mime.py` → `extractors/registry.py`）
+3. 同じ md5 の抽出項目キャッシュがあれば再利用。なければ MIME type で入口を振り分け（`mime.py` → `extractors/registry.py`）
    - `application/pdf`: テキスト層を抽出。空・暗号化・破損は要確認へ
    - `text/plain`, `text/html`: そのままテキスト化
    - `image/*`: 将来 OCR 対応の枠のみ。現状は要確認へ
@@ -64,7 +68,8 @@ flowchart TD
    - JSON 不正・項目欠け: 要確認へ
 5. 配置先を決める（`配置先/YYYY/YYYYMMDD_店名_index.ext`、金額は入れない）
    - 店名は NFKC 正規化・危険文字除去・長さ制限してから使う。LLM 出力をそのままパスにしない
-6. dry-run なら表示のみ。`--apply` なら移動 → 台帳追記 → 移動ログ追記
+6. dry-run なら配置予定を表示し、成功した抽出項目を状態ディレクトリにキャッシュ。`--apply` は同じ md5 のキャッシュを再利用し、移動 → 台帳追記 → 移動ログ追記
+   - 配置パス自体はキャッシュせず、apply 時点で連番を再計算する（dry-run 後に配置先が変わっても衝突しないようにする）
 
 ## ディレクトリの提案
 
@@ -73,6 +78,7 @@ flowchart TD
 - 状態ディレクトリ: `RECEIPT_STATE_DIR`、未設定時は `~/.local/state/ai-accountant`。
   Nextcloud の同期ノイズを避けるため配置先の外に置く。以下を保存:
   - `failures.json`: strata 失敗回数（md5 ごと）
+  - `field_cache.json`: dry-run で成功した抽出項目（md5 ごと）。apply 成功後に該当項目を削除
   - `moves.jsonl`: 移動・要確認・エラーの追記ログ
 - 台帳: `RECEIPT_LEDGER_PATH`、未設定時は `RECEIPT_DEST_DIR/ledger.jsonl`（JSON Lines）。
   1行に日付・店名・金額・元ファイル名・md5・配置先相対パス・記録時刻。

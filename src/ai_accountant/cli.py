@@ -8,6 +8,7 @@ import sys
 from dotenv import load_dotenv
 
 from ai_accountant.config import Config, ConfigError, load_config
+from ai_accountant.field_cache import FieldCache
 from ai_accountant.failure_store import FailureStore
 from ai_accountant.journal import Journal
 from ai_accountant.ledger import Ledger
@@ -48,6 +49,7 @@ def build_pipeline(config: Config) -> ReceiptPipeline:
         field_extractor=StrataFieldExtractor(client),
         ledger=Ledger(config.ledger_path),
         failures=FailureStore(config.failures_path),
+        field_cache=FieldCache(config.field_cache_path),
         journal=Journal(config.journal_path),
         planner=PlacementPlanner(config.dest_dir),
     )
