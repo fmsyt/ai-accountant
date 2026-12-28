@@ -1,43 +1,43 @@
-"""md5 ごとの領収書項目キャッシュ。dry-run の結果を apply で再利用する。"""
+"""md5 ごとの領収書項目キャッシュ。1件を1ファイル（<md5>.json）で保存する。
+
+dry-run の抽出結果を --apply で再利用するためのもの。
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date
 from pathlib import Path
 
 from ai_accountant.models import ReceiptFields
 
+_MD5_PATTERN = re.compile(r"[0-9a-f]{32}")
+
 
 class FieldCache:
-    def __init__(self, path: Path) -> None:
-        self._path = path
+    def __init__(self, directory: Path) -> None:
+        self._directory = directory
 
-    def _load(self) -> dict[str, dict[str, object]]:
-        if not self._path.exists():
-            return {}
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        return {
-            str(md5): entry
-            for md5, entry in data.items()
-            if isinstance(entry, dict)
-        }
+    @property
+    def directory(self) -> Path:
+        return self._directory
 
-    def _save(self, data: dict[str, dict[str, object]]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(self._path.suffix + ".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self._path)
+    def _entry_path(self, md5: str) -> Path:
+        if not _MD5_PATTERN.fullmatch(md5):
+            raise ValueError(f"md5 の形式が不正です: {md5!r}")
+        return self._directory / f"{md5}.json"
 
     def get(self, md5: str) -> ReceiptFields | None:
-        entry = self._load().get(md5)
-        if entry is None:
+        path = self._entry_path(md5)
+        if not path.exists():
+            return None
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if not isinstance(entry, dict):
             return None
         raw_date = entry.get("date")
         store = entry.get("store")
@@ -55,19 +55,16 @@ class FieldCache:
         return ReceiptFields(date=parsed_date, store=store, amount=amount)
 
     def put(self, md5: str, fields: ReceiptFields) -> None:
-        data = self._load()
-        data[md5] = {
+        path = self._entry_path(md5)
+        self._directory.mkdir(parents=True, exist_ok=True)
+        entry = {
             "date": fields.date.isoformat(),
             "store": fields.store,
             "amount": fields.amount,
         }
-        self._save(data)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(entry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
 
     def remove(self, md5: str) -> None:
-        data = self._load()
-        if md5 in data:
-            del data[md5]
-            if data:
-                self._save(data)
-            else:
-                self._path.unlink(missing_ok=True)
+        self._entry_path(md5).unlink(missing_ok=True)

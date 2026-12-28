@@ -59,7 +59,7 @@ def _pipeline(config, extractor: FakeFieldExtractor, progress=None) -> ReceiptPi
         field_extractor=extractor,
         ledger=Ledger(config.ledger_path),
         failures=FailureStore(config.failures_path),
-        field_cache=FieldCache(config.field_cache_path),
+        field_cache=FieldCache(config.field_cache_dir),
         journal=Journal(config.journal_path),
         planner=PlacementPlanner(config.dest_dir),
         progress=progress or RecordingProgress(),
@@ -89,7 +89,14 @@ def test_dry_run_caches_fields_without_moving_or_writing_operational_state(tmp_p
     assert not config.ledger_path.exists()
     assert not config.journal_path.exists()
     assert not config.failures_path.exists()
-    assert config.field_cache_path.exists()
+    cache_dir = config.field_cache_dir
+    cached_files = list(cache_dir.iterdir())
+    assert [p.name for p in cached_files] == ["eb1a2132bc5384a44c89e02f2c7bb270.json"]
+    assert json.loads(cached_files[0].read_text(encoding="utf-8")) == {
+        "date": "2026-12-28",
+        "store": "テスト商店",
+        "amount": 1200,
+    }
 
 
 def test_apply_moves_and_records_ledger(tmp_path: Path):
@@ -133,7 +140,7 @@ def test_apply_reuses_dry_run_fields_but_replans_destination(tmp_path: Path):
     assert report.destination.name == "20261228_テスト商店_2.txt"
     assert report.destination.exists()
     assert not source.exists()
-    assert not apply_config.field_cache_path.exists()
+    assert not list(apply_config.field_cache_dir.glob("*.json"))
 
 
 def test_apply_is_idempotent_for_same_md5(tmp_path: Path):

@@ -81,7 +81,7 @@ flowchart TD
 - 状態ディレクトリ: `RECEIPT_STATE_DIR`、未設定時は `~/.local/state/ai-accountant`。
   Nextcloud の同期ノイズを避けるため配置先の外に置く。以下を保存:
   - `failures.json`: strata 失敗回数（md5 ごと）
-  - `field_cache.json`: dry-run で成功した抽出項目（md5 ごと）。apply 成功後に該当項目を削除
+  - `field_cache/<md5>.json`: dry-run で成功した抽出項目（1件1ファイル、中身は date/store/amount）。apply 成功後に該当ファイルを削除
   - `moves.jsonl`: 移動・要確認・エラーの追記ログ
 - 台帳: `RECEIPT_LEDGER_PATH`、未設定時は `RECEIPT_DEST_DIR/ledger.jsonl`（JSON Lines）。
   1行に日付・店名・金額・元ファイル名・md5・配置先相対パス・記録時刻。
