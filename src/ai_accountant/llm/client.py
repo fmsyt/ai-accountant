@@ -20,7 +20,7 @@ class ChatClient(Protocol):
 class OpenAiCompatibleClient:
     """``POST {base_url}/chat/completions`` を呼ぶだけの薄い実装。"""
 
-    def __init__(self, base_url: str, api_key: str, model: str, timeout: float) -> None:
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float | None) -> None:
         self._endpoint = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
         self._model = model

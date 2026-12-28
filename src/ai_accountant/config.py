@@ -37,7 +37,7 @@ class Config:
     dry_run: bool = True
     min_age_seconds: int = DEFAULT_MIN_AGE_SECONDS
     max_attempts: int = DEFAULT_MAX_ATTEMPTS
-    llm_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS
+    llm_timeout_seconds: float | None = DEFAULT_LLM_TIMEOUT_SECONDS
 
     @property
     def failures_path(self) -> Path:
