@@ -1,0 +1,120 @@
+"""strata に日付・店名・金額の抽出だけを依頼し、JSON を検証する。"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from datetime import date
+from typing import Any, Protocol
+
+from ai_accountant.llm.client import ChatClient
+from ai_accountant.models import ReceiptFields
+
+SYSTEM_PROMPT = """\
+あなたは領収書・レシートから情報を抽出するアシスタントです。
+入力テキストに書かれている内容だけを根拠に、次の3項目を JSON オブジェクトで返してください。
+キーは date, store, amount の3つだけにしてください。
+- date: 領収日付を YYYY-MM-DD 形式で
+- store: 店名（文字列）
+- amount: 合計金額（円、整数。記号やカンマは付けない）
+判断できない項目は null にしてください。説明文は付けず JSON だけを出力してください。
+"""
+
+MAX_TEXT_LENGTH = 12000
+MAX_AMOUNT = 1_000_000_000
+_JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
+_DATE_PATTERNS = (
+    re.compile(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})"),
+    re.compile(r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日"),
+)
+
+
+class FieldExtractionError(ValueError):
+    """LLM 応答を領収書項目として解釈できなかったとき（要確認行き）。"""
+
+
+class ReceiptFieldExtractor(Protocol):
+    def extract(self, text: str) -> ReceiptFields: ...
+
+
+def build_user_prompt(text: str) -> str:
+    clipped = text[:MAX_TEXT_LENGTH]
+    return f"次のテキストから領収書の項目を抽出してください。\n\n---\n{clipped}\n---"
+
+
+def parse_date(value: Any) -> date:
+    if not isinstance(value, str):
+        raise FieldExtractionError("日付が文字列ではありません")
+    text = value.strip()
+    for pattern in _DATE_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            year, month, day = (int(part) for part in match.groups())
+            try:
+                parsed = date(year, month, day)
+            except ValueError as exc:
+                raise FieldExtractionError(f"日付が不正です: {value!r}") from exc
+            if not 1900 <= parsed.year <= 2100:
+                raise FieldExtractionError(f"日付が範囲外です: {value!r}")
+            return parsed
+    raise FieldExtractionError(f"日付を解釈できません: {value!r}")
+
+
+def parse_amount(value: Any) -> int:
+    if isinstance(value, bool):
+        raise FieldExtractionError("金額が不正です")
+    if isinstance(value, int):
+        amount = value
+    elif isinstance(value, float) and value.is_integer():
+        amount = int(value)
+    elif isinstance(value, str):
+        normalized = unicodedata.normalize("NFKC", value)
+        cleaned = re.sub(r"[¥,，\s円]", "", normalized)
+        if not re.fullmatch(r"-?\d+", cleaned):
+            raise FieldExtractionError(f"金額を解釈できません: {value!r}")
+        amount = int(cleaned)
+    else:
+        raise FieldExtractionError("金額が不正です")
+    if amount < 0 or amount > MAX_AMOUNT:
+        raise FieldExtractionError(f"金額が範囲外です: {amount}")
+    return amount
+
+
+def parse_store(value: Any) -> str:
+    if not isinstance(value, str):
+        raise FieldExtractionError("店名が文字列ではありません")
+    store = value.strip()
+    if not store:
+        raise FieldExtractionError("店名が空です")
+    if len(store) > 200:
+        raise FieldExtractionError("店名が長すぎます")
+    return store
+
+
+def parse_fields_json(content: str) -> ReceiptFields:
+    match = _JSON_BLOCK.search(content)
+    if not match:
+        raise FieldExtractionError("LLM の応答に JSON が含まれていません")
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError as exc:
+        raise FieldExtractionError(f"LLM の応答を JSON として解釈できません: {exc}") from exc
+    if not isinstance(data, dict):
+        raise FieldExtractionError("LLM の応答が JSON オブジェクトではありません")
+    return ReceiptFields(
+        date=parse_date(data.get("date")),
+        store=parse_store(data.get("store")),
+        amount=parse_amount(data.get("amount")),
+    )
+
+
+class StrataFieldExtractor:
+    """strata クライアントとパーサを組み合わせた抽出工程。"""
+
+    def __init__(self, client: ChatClient) -> None:
+        self._client = client
+
+    def extract(self, text: str) -> ReceiptFields:
+        content = self._client.complete(SYSTEM_PROMPT, build_user_prompt(text))
+        return parse_fields_json(content)

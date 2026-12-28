@@ -1,7 +1,28 @@
 [project]
 name = "ai-accountant"
 version = "0.1.0"
-description = "Add your description here"
+description = "領収書をinboxから所定の場所へ自動振り分けする"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pypdf>=7.4.2",
+    "python-dotenv>=1.2.5",
+]
+
+[project.scripts]
+ai-accountant = "ai_accountant.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_accountant"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

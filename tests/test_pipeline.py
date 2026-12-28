@@ -1,0 +1,215 @@
+import json
+import os
+import time
+from datetime import date
+from pathlib import Path
+
+from ai_accountant.config import load_config
+from ai_accountant.failure_store import FailureStore
+from ai_accountant.journal import Journal
+from ai_accountant.ledger import Ledger
+from ai_accountant.llm import FieldExtractionError, LlmUnavailable
+from ai_accountant.models import ReceiptFields, ReportStatus
+from ai_accountant.pipeline import ReceiptPipeline
+from ai_accountant.planner import PlacementPlanner
+
+
+class FakeFieldExtractor:
+    def __init__(self, result=None, error=None):
+        self.result = result
+        self.error = error
+        self.calls = 0
+
+    def extract(self, text: str):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+FIELDS = ReceiptFields(date=date(2026, 12, 28), store="テスト商店", amount=1200)
+
+
+def _config(tmp_path: Path, *, dry_run: bool = True, max_attempts: int = 3):
+    inbox = tmp_path / "inbox"
+    dest = tmp_path / "dest"
+    inbox.mkdir(exist_ok=True)
+    env = {
+        "RECEIPT_INBOX_DIR": str(inbox),
+        "RECEIPT_DEST_DIR": str(dest),
+        "RECEIPT_STATE_DIR": str(tmp_path / "state"),
+        "STRATA_API_KEY": "test-key",
+        "RECEIPT_MAX_ATTEMPTS": str(max_attempts),
+    }
+    return load_config(env, dry_run=dry_run)
+
+
+def _pipeline(config, extractor: FakeFieldExtractor) -> ReceiptPipeline:
+    return ReceiptPipeline(
+        config=config,
+        field_extractor=extractor,
+        ledger=Ledger(config.ledger_path),
+        failures=FailureStore(config.failures_path),
+        journal=Journal(config.journal_path),
+        planner=PlacementPlanner(config.dest_dir),
+    )
+
+
+def _put_file(directory: Path, name: str, content: bytes) -> Path:
+    path = directory / name
+    path.write_bytes(content)
+    old = time.time() - 600
+    os.utime(path, (old, old))
+    path.touch()
+    os.utime(path, (old, old))
+    return path
+
+
+def test_dry_run_does_not_move_or_write(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True)
+    source = _put_file(config.inbox_dir, "receipt.txt", b"receipt 1200")
+    pipeline = _pipeline(config, FakeFieldExtractor(result=FIELDS))
+
+    reports = pipeline.process_inbox()
+
+    assert [r.status for r in reports] == [ReportStatus.PLANNED]
+    assert reports[0].destination == config.dest_dir / "2026" / "20261228_テスト商店_1.txt"
+    assert source.exists()
+    assert not config.ledger_path.exists()
+    assert not config.journal_path.exists()
+    assert not config.failures_path.exists()
+
+
+def test_apply_moves_and_records_ledger(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False)
+    source = _put_file(config.inbox_dir, "receipt.txt", b"receipt 1200")
+    pipeline = _pipeline(config, FakeFieldExtractor(result=FIELDS))
+
+    reports = pipeline.process_inbox()
+
+    destination = config.dest_dir / "2026" / "20261228_テスト商店_1.txt"
+    assert reports[0].status == ReportStatus.PLACED
+    assert destination.exists()
+    assert not source.exists()
+    entries = Ledger(config.ledger_path).entries()
+    assert entries[0]["store"] == "テスト商店"
+    assert entries[0]["amount"] == 1200
+    assert entries[0]["source_filename"] == "receipt.txt"
+    assert entries[0]["dest_path"] == "2026/20261228_テスト商店_1.txt"
+    assert len(entries[0]["md5"]) == 32
+    assert config.journal_path.exists()
+
+
+def test_apply_is_idempotent_for_same_md5(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False)
+    _put_file(config.inbox_dir, "receipt.txt", b"same content")
+    pipeline = _pipeline(config, FakeFieldExtractor(result=FIELDS))
+    pipeline.process_inbox()
+
+    _put_file(config.inbox_dir, "receipt-again.txt", b"same content")
+    extractor = FakeFieldExtractor(result=FIELDS)
+    reports = _pipeline(config, extractor).process_inbox()
+
+    assert [r.status for r in reports] == [ReportStatus.SKIPPED_PROCESSED]
+    assert extractor.calls == 0
+    assert len(Ledger(config.ledger_path).entries()) == 1
+
+
+def test_apply_increments_index_for_same_day_same_store(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False)
+    _put_file(config.inbox_dir, "a.txt", b"content a")
+    _pipeline(config, FakeFieldExtractor(result=FIELDS)).process_inbox()
+    _put_file(config.inbox_dir, "b.txt", b"content b")
+
+    reports = _pipeline(config, FakeFieldExtractor(result=FIELDS)).process_inbox()
+    assert reports[0].destination.name == "20261228_テスト商店_2.txt"
+
+
+def test_too_new_file_is_skipped(tmp_path: Path):
+    config = _config(tmp_path)
+    path = config.inbox_dir / "fresh.txt"
+    path.write_text("fresh", encoding="utf-8")
+    extractor = FakeFieldExtractor(result=FIELDS)
+
+    reports = _pipeline(config, extractor).process_inbox()
+    assert [r.status for r in reports] == [ReportStatus.SKIPPED_TOO_NEW]
+    assert extractor.calls == 0
+
+
+def test_image_goes_to_review(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False)
+    _put_file(config.inbox_dir, "photo.png", b"\x89PNG\r\n\x1a\n")
+    extractor = FakeFieldExtractor(result=FIELDS)
+
+    reports = _pipeline(config, extractor).process_inbox()
+    assert reports[0].status == ReportStatus.MOVED_TO_REVIEW
+    assert (config.review_dir / "photo.png").exists()
+    assert extractor.calls == 0
+
+
+def test_empty_pdf_text_layer_goes_to_review(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True)
+    # 拡張子だけ PDF で中身が壊れているケース
+    _put_file(config.inbox_dir, "broken.pdf", b"%PDF-1.4 broken")
+    reports = _pipeline(config, FakeFieldExtractor(result=FIELDS)).process_inbox()
+    assert reports[0].status == ReportStatus.NEEDS_REVIEW
+    assert "PDF" in (reports[0].reason or "")
+
+
+def test_invalid_fields_go_to_review(tmp_path: Path):
+    config = _config(tmp_path)
+    _put_file(config.inbox_dir, "receipt.txt", b"receipt")
+    extractor = FakeFieldExtractor(error=FieldExtractionError("日付なし"))
+    reports = _pipeline(config, extractor).process_inbox()
+    assert reports[0].status == ReportStatus.NEEDS_REVIEW
+
+
+def test_llm_unavailable_defers_then_goes_to_review(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False, max_attempts=2)
+    source = _put_file(config.inbox_dir, "receipt.txt", b"receipt")
+    extractor = FakeFieldExtractor(error=LlmUnavailable("接続不可"))
+
+    first = _pipeline(config, extractor).process_inbox()
+    assert first[0].status == ReportStatus.DEFERRED
+    assert source.exists()
+    assert json.loads(config.failures_path.read_text())[list(json.loads(config.failures_path.read_text()))[0]] == 1
+
+    second = _pipeline(config, extractor).process_inbox()
+    assert second[0].status == ReportStatus.MOVED_TO_REVIEW
+    assert (config.review_dir / "receipt.txt").exists()
+    assert json.loads(config.failures_path.read_text()) == {}
+
+
+def test_dry_run_does_not_increment_failure_count(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True, max_attempts=2)
+    _put_file(config.inbox_dir, "receipt.txt", b"receipt")
+    extractor = FakeFieldExtractor(error=LlmUnavailable("接続不可"))
+
+    first = _pipeline(config, extractor).process_inbox()
+    assert first[0].status == ReportStatus.DEFERRED
+    assert not config.failures_path.exists()
+
+    second = _pipeline(config, extractor).process_inbox()
+    assert second[0].status == ReportStatus.DEFERRED
+    assert "試行1/2" in (second[0].reason or "")
+    assert not config.failures_path.exists()
+
+
+def test_dry_run_predicts_review_at_max_attempts(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True, max_attempts=1)
+    _put_file(config.inbox_dir, "receipt.txt", b"receipt")
+    extractor = FakeFieldExtractor(error=LlmUnavailable("接続不可"))
+
+    reports = _pipeline(config, extractor).process_inbox()
+    assert reports[0].status == ReportStatus.NEEDS_REVIEW
+    assert not config.failures_path.exists()
+
+
+def test_collision_in_review_uses_unique_name(tmp_path: Path):
+    config = _config(tmp_path, dry_run=False)
+    config.review_dir.mkdir(parents=True)
+    (config.review_dir / "photo.png").write_bytes(b"existing")
+    _put_file(config.inbox_dir, "photo.png", b"\x89PNG\r\n\x1a\n")
+
+    reports = _pipeline(config, FakeFieldExtractor(result=FIELDS)).process_inbox()
+    assert reports[0].destination.name == "photo.1.png"
