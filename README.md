@@ -15,6 +15,9 @@ uv run ai-accountant --apply    # 実際に移動し、台帳・移動ログを�
 設定は `.env`（`python-dotenv` で読み込み）または環境変数から渡す。
 項目は `.env.example` を参照。
 
+処理中は各工程（スキャン、md5、MIME 判定、テキスト抽出、strata 抽出、配置予定、
+移動、要確認送り）の進捗を STDOUT に即時出力し、最後に結果一覧を表示する。
+
 ## 処理の流れ
 
 ```mermaid

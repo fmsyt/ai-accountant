@@ -15,6 +15,7 @@ from ai_accountant.ledger import Ledger
 from ai_accountant.llm import OpenAiCompatibleClient, StrataFieldExtractor
 from ai_accountant.pipeline import ReceiptPipeline
 from ai_accountant.planner import PlacementPlanner
+from ai_accountant.progress import StdoutProgress
 from ai_accountant.report import render_report
 
 
@@ -52,6 +53,7 @@ def build_pipeline(config: Config) -> ReceiptPipeline:
         field_cache=FieldCache(config.field_cache_path),
         journal=Journal(config.journal_path),
         planner=PlacementPlanner(config.dest_dir),
+        progress=StdoutProgress(),
     )
 
 
@@ -67,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pipeline = build_pipeline(config)
     reports = pipeline.process_inbox()
+    print()
     print(
         render_report(
             reports,

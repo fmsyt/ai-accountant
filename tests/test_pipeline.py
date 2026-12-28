@@ -28,6 +28,14 @@ class FakeFieldExtractor:
         return self.result
 
 
+class RecordingProgress:
+    def __init__(self):
+        self.messages = []
+
+    def emit(self, message: str) -> None:
+        self.messages.append(message)
+
+
 FIELDS = ReceiptFields(date=date(2026, 12, 28), store="テスト商店", amount=1200)
 
 
@@ -45,7 +53,7 @@ def _config(tmp_path: Path, *, dry_run: bool = True, max_attempts: int = 3):
     return load_config(env, dry_run=dry_run)
 
 
-def _pipeline(config, extractor: FakeFieldExtractor) -> ReceiptPipeline:
+def _pipeline(config, extractor: FakeFieldExtractor, progress=None) -> ReceiptPipeline:
     return ReceiptPipeline(
         config=config,
         field_extractor=extractor,
@@ -54,6 +62,7 @@ def _pipeline(config, extractor: FakeFieldExtractor) -> ReceiptPipeline:
         field_cache=FieldCache(config.field_cache_path),
         journal=Journal(config.journal_path),
         planner=PlacementPlanner(config.dest_dir),
+        progress=progress or RecordingProgress(),
     )
 
 
@@ -240,3 +249,39 @@ def test_collision_in_review_uses_unique_name(tmp_path: Path):
 
     reports = _pipeline(config, FakeFieldExtractor(result=FIELDS)).process_inbox()
     assert reports[0].destination.name == "photo.1.png"
+
+
+def test_progress_reports_each_pipeline_step(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True)
+    _put_file(config.inbox_dir, "receipt.txt", b"receipt 1200")
+    progress = RecordingProgress()
+
+    _pipeline(config, FakeFieldExtractor(result=FIELDS), progress=progress).process_inbox()
+
+    messages = progress.messages
+    assert any("inbox をスキャン中" in m for m in messages)
+    assert any("[1/1] receipt.txt" in m for m in messages)
+    assert any("md5 を計算中" in m for m in messages)
+    assert any("MIME: text/plain" in m for m in messages)
+    assert any("テキスト抽出中" in m for m in messages)
+    assert any("strata に項目抽出を依頼中" in m for m in messages)
+    assert any("項目抽出完了" in m for m in messages)
+    assert any("配置先:" in m for m in messages)
+    stages = ["md5 を計算中", "MIME:", "テキスト抽出中", "strata に項目抽出を依頼中", "配置先:"]
+    positions = [next(i for i, m in enumerate(messages) if stage in m) for stage in stages]
+    assert positions == sorted(positions)
+
+
+def test_progress_reports_cache_reuse_and_apply_move(tmp_path: Path):
+    dry_config = _config(tmp_path, dry_run=True)
+    _put_file(dry_config.inbox_dir, "receipt.txt", b"receipt 1200")
+    _pipeline(dry_config, FakeFieldExtractor(result=FIELDS)).process_inbox()
+
+    apply_config = _config(tmp_path, dry_run=False)
+    progress = RecordingProgress()
+    _pipeline(apply_config, FakeFieldExtractor(result=FIELDS), progress=progress).process_inbox()
+
+    messages = progress.messages
+    assert any("抽出項目キャッシュを再利用" in m for m in messages)
+    assert any("ファイルを配置先へ移動中" in m for m in messages)
+    assert any("配置と台帳への記録が完了" in m for m in messages)
