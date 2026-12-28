@@ -26,16 +26,16 @@ def test_sanitize_store_name_truncates_and_normalizes():
 def test_destination_uses_year_and_increments_index(tmp_path: Path):
     fields = ReceiptFields(date=date(2026, 12, 28), store="テスト商店", amount=1200)
     first = destination_for(tmp_path, fields, ".pdf")
-    assert first == tmp_path / "2026" / "20261228_テスト商店_1.pdf"
+    assert first == tmp_path / "2026" / "20261228_領収書_テスト商店_1.pdf"
 
     first.parent.mkdir(parents=True)
     first.write_bytes(b"x")
     second = destination_for(tmp_path, fields, ".pdf")
-    assert second == tmp_path / "2026" / "20261228_テスト商店_2.pdf"
+    assert second == tmp_path / "2026" / "20261228_領収書_テスト商店_2.pdf"
 
     reserved = {second}
     third = destination_for(tmp_path, fields, ".pdf", reserved=reserved)
-    assert third == tmp_path / "2026" / "20261228_テスト商店_3.pdf"
+    assert third == tmp_path / "2026" / "20261228_領収書_テスト商店_3.pdf"
 
 
 def test_extension_falls_back_to_mime(tmp_path: Path):
@@ -52,4 +52,4 @@ def test_unique_path_in_adds_suffix(tmp_path: Path):
 
 def test_base_stem_has_no_amount():
     fields = ReceiptFields(date=date(2026, 1, 2), store="店", amount=9999)
-    assert base_stem(fields) == "20260102_店"
+    assert base_stem(fields) == "20260102_領収書_店"

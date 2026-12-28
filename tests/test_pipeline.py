@@ -84,7 +84,7 @@ def test_dry_run_caches_fields_without_moving_or_writing_operational_state(tmp_p
     reports = pipeline.process_inbox()
 
     assert [r.status for r in reports] == [ReportStatus.PLANNED]
-    assert reports[0].destination == config.dest_dir / "2026" / "20261228_テスト商店_1.txt"
+    assert reports[0].destination == config.dest_dir / "2026" / "20261228_領収書_テスト商店_1.txt"
     assert source.exists()
     assert not config.ledger_path.exists()
     assert not config.journal_path.exists()
@@ -106,7 +106,7 @@ def test_apply_moves_and_records_ledger(tmp_path: Path):
 
     reports = pipeline.process_inbox()
 
-    destination = config.dest_dir / "2026" / "20261228_テスト商店_1.txt"
+    destination = config.dest_dir / "2026" / "20261228_領収書_テスト商店_1.txt"
     assert reports[0].status == ReportStatus.PLACED
     assert destination.exists()
     assert not source.exists()
@@ -114,7 +114,7 @@ def test_apply_moves_and_records_ledger(tmp_path: Path):
     assert entries[0]["store"] == "テスト商店"
     assert entries[0]["amount"] == 1200
     assert entries[0]["source_filename"] == "receipt.txt"
-    assert entries[0]["dest_path"] == "2026/20261228_テスト商店_1.txt"
+    assert entries[0]["dest_path"] == "2026/20261228_領収書_テスト商店_1.txt"
     assert len(entries[0]["md5"]) == 32
     assert config.journal_path.exists()
 
@@ -137,7 +137,7 @@ def test_apply_reuses_dry_run_fields_but_replans_destination(tmp_path: Path):
     assert report.status == ReportStatus.PLACED
     assert report.used_cached_fields
     assert apply_extractor.calls == 0
-    assert report.destination.name == "20261228_テスト商店_2.txt"
+    assert report.destination.name == "20261228_領収書_テスト商店_2.txt"
     assert report.destination.exists()
     assert not source.exists()
     assert not list(apply_config.field_cache_dir.glob("*.json"))
@@ -165,7 +165,7 @@ def test_apply_increments_index_for_same_day_same_store(tmp_path: Path):
     _put_file(config.inbox_dir, "b.txt", b"content b")
 
     reports = _pipeline(config, FakeFieldExtractor(result=FIELDS)).process_inbox()
-    assert reports[0].destination.name == "20261228_テスト商店_2.txt"
+    assert reports[0].destination.name == "20261228_領収書_テスト商店_2.txt"
 
 
 def test_too_new_file_is_skipped(tmp_path: Path):
