@@ -13,6 +13,7 @@ class DocumentKind(str, Enum):
 
     RECEIPT = "receipt"
     CREDIT_CARD_STATEMENT = "credit_card_statement"
+    STATEMENT = "statement"
     OTHER = "other"
 
     @property
@@ -21,6 +22,8 @@ class DocumentKind(str, Enum):
             return "領収書"
         if self is DocumentKind.CREDIT_CARD_STATEMENT:
             return "クレジットカード明細"
+        if self is DocumentKind.STATEMENT:
+            return "明細書"
         return "その他"
 
 

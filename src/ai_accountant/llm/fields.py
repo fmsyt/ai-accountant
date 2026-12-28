@@ -12,17 +12,21 @@ from ai_accountant.llm.client import ChatClient
 from ai_accountant.models import DocumentKind, ReceiptFields
 
 SYSTEM_PROMPT = """\
-あなたは領収書・レシート・クレジットカード明細から情報を抽出するアシスタントです。
+あなたは領収書・レシート・明細書から情報を抽出するアシスタントです。
 入力テキストに書かれている内容だけを根拠に、次の4項目を JSON オブジェクトで返してください。
 キーは kind, date, store, amount の4つだけにしてください。
 - kind: 書類の種類。receipt（領収書・レシート）、credit_card_statement（クレジットカード明細）、
+  statement（クレジットカード以外の普通の明細書。銀行口座明細、利用明細、公共料金の明細など）、
   other（それ以外）のいずれか
 - date: 領収日付を YYYY-MM-DD 形式で
   - credit_card_statement の場合は明細の締め日または発行日
+  - statement の場合は明細の発行日または対象期間の末日
 - store: 店名（文字列）
   - credit_card_statement の場合はカード会社名
+  - statement の場合は明細の発行元（銀行名・事業者名など）
 - amount: 合計金額（円、整数。記号やカンマは付けない）
   - credit_card_statement の場合は合計請求金額
+  - statement の場合は明細で代表的な合計金額（請求額・利用額など）
 - other の場合は date, store, amount を null にしてよい
 判断できない項目は null にしてください。説明文は付けず JSON だけを出力してください。
 """
@@ -64,6 +68,11 @@ _KIND_ALIASES = {
     "クレジットカード明細": DocumentKind.CREDIT_CARD_STATEMENT,
     "クレジットカード明細書": DocumentKind.CREDIT_CARD_STATEMENT,
     "カード明細": DocumentKind.CREDIT_CARD_STATEMENT,
+    "statement": DocumentKind.STATEMENT,
+    "bank_statement": DocumentKind.STATEMENT,
+    "明細書": DocumentKind.STATEMENT,
+    "普通の明細書": DocumentKind.STATEMENT,
+    "利用明細": DocumentKind.STATEMENT,
     "other": DocumentKind.OTHER,
     "その他": DocumentKind.OTHER,
     "対象外": DocumentKind.OTHER,

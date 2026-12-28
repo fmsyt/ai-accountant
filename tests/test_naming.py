@@ -63,3 +63,13 @@ def test_base_stem_uses_document_kind_label():
         kind=DocumentKind.CREDIT_CARD_STATEMENT,
     )
     assert base_stem(fields) == "20260102_クレジットカード明細_テストカード"
+
+
+def test_base_stem_uses_statement_label():
+    fields = ReceiptFields(
+        date=date(2026, 1, 2),
+        store="テスト銀行",
+        amount=9999,
+        kind=DocumentKind.STATEMENT,
+    )
+    assert base_stem(fields) == "20260102_明細書_テスト銀行"

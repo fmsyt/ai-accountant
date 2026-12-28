@@ -68,6 +68,9 @@ def test_parse_fields_json_raises_non_target_for_other():
         ("credit_card_statement", DocumentKind.CREDIT_CARD_STATEMENT),
         ("credit card statement", DocumentKind.CREDIT_CARD_STATEMENT),
         ("クレジットカード明細", DocumentKind.CREDIT_CARD_STATEMENT),
+        ("statement", DocumentKind.STATEMENT),
+        ("普通の明細書", DocumentKind.STATEMENT),
+        ("明細書", DocumentKind.STATEMENT),
         ("other", DocumentKind.OTHER),
     ],
 )

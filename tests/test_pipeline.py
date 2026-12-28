@@ -222,6 +222,20 @@ def test_credit_card_statement_is_placed_with_kind_label(tmp_path: Path):
     assert reports[0].destination.name == "20261228_クレジットカード明細_テストカード_1.txt"
 
 
+def test_statement_is_placed_with_kind_label(tmp_path: Path):
+    config = _config(tmp_path, dry_run=True)
+    _put_file(config.inbox_dir, "statement.txt", b"bank statement")
+    fields = ReceiptFields(
+        date=date(2026, 12, 28),
+        store="テスト銀行",
+        amount=120000,
+        kind=DocumentKind.STATEMENT,
+    )
+    reports = _pipeline(config, FakeFieldExtractor(result=fields)).process_inbox()
+    assert reports[0].status == ReportStatus.PLANNED
+    assert reports[0].destination.name == "20261228_明細書_テスト銀行_1.txt"
+
+
 def test_non_target_document_goes_to_review(tmp_path: Path):
     config = _config(tmp_path, dry_run=False)
     _put_file(config.inbox_dir, "other.txt", b"just a memo")

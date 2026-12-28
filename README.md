@@ -53,7 +53,7 @@ flowchart TD
     K2 -->|"はい"| R
     K -->|"JSON 不正・項目欠け"| R
     K -->|"kind が other"| R
-    K -->|"成功（receipt / credit_card_statement）"| K4["抽出項目を検証<br/>dry-run なら md5 キャッシュへ保存"]
+    K -->|"成功（receipt / credit_card_statement / statement）"| K4["抽出項目を検証<br/>dry-run なら md5 キャッシュへ保存"]
     K4 --> L["配置先を決定<br/>配置先/YYYY/YYYYMMDD_種類_店名_index.ext<br/>店名は正規化・危険文字除去してから使用"]
     L --> M{"dry-run?"}
     M -->|"はい"| M1["表示のみ: 配置予定"]
@@ -73,10 +73,10 @@ flowchart TD
 4. strata（OpenAI 互換 API）に書類の種類（`kind`）・日付・店名・金額だけを JSON で抽出させる
    - 到達不能（eGPU 電源OFF等）: 次回に回す。失敗回数を数え、`RECEIPT_MAX_ATTEMPTS` 回で要確認へ
    - JSON 不正・項目欠け: 要確認へ
-   - `kind` は `receipt`（領収書・レシート）、`credit_card_statement`（クレジットカード明細）、`other`（その他）
+   - `kind` は `receipt`（領収書・レシート）、`credit_card_statement`（クレジットカード明細）、`statement`（普通の明細書）、`other`（その他）
    - `other` は要確認へ
 5. 配置先を決める（`配置先/YYYY/YYYYMMDD_種類_店名_index.ext`、金額は入れない）
-   - 種類の固定値は `領収書` / `クレジットカード明細`
+   - 種類の固定値は `領収書` / `クレジットカード明細` / `明細書`
    - 店名は NFKC 正規化・危険文字除去・長さ制限してから使う。LLM 出力をそのままパスにしない
 6. dry-run なら配置予定を表示し、成功した抽出項目を状態ディレクトリにキャッシュ。`--apply` は同じ md5 のキャッシュを再利用し、移動 → 台帳追記 → 移動ログ追記
    - 配置パス自体はキャッシュせず、apply 時点で連番を再計算する（dry-run 後に配置先が変わっても衝突しないようにする）
